@@ -1,5 +1,5 @@
 use crate::config;
-use chrono::Utc;
+use jiff::Timestamp;
 use phper::ini::ini_get;
 use std::{
     collections::HashSet,
@@ -132,7 +132,7 @@ where
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
         let pid = process::id();
         let thread_id = thread::current().id();
-        let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S%.3f");
+        let timestamp = format_timestamp(Timestamp::now());
         let mut message = format!(
             "[{}] [{}] [pid={}] [{:?}] {}: {}",
             timestamp,
@@ -151,5 +151,26 @@ where
         message.push_str(&visitor.message);
 
         log_message(message.as_str());
+    }
+}
+
+fn format_timestamp(ts: Timestamp) -> String {
+    ts.strftime("%Y-%m-%d %H:%M:%S%.3f").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_timestamp_is_utc_truncated_to_milliseconds() {
+        let ts = Timestamp::new(1_700_000_000, 123_987_654).unwrap();
+        assert_eq!(format_timestamp(ts), "2023-11-14 22:13:20.123");
+    }
+
+    #[test]
+    fn log_timestamp_pads_a_zero_fraction() {
+        let ts = Timestamp::new(1_700_000_000, 0).unwrap();
+        assert_eq!(format_timestamp(ts), "2023-11-14 22:13:20.000");
     }
 }

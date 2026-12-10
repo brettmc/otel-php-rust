@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::{Timestamp, tz::Offset};
 use opentelemetry_sdk::logs::InMemoryLogExporter;
 use phper::{
     arrays::ZArray,
@@ -9,6 +9,7 @@ use phper::{
 use std::{
     convert::Infallible,
     sync::{LazyLock, Mutex},
+    time::SystemTime,
 };
 
 pub type MemoryExporterClass = StateClass<()>;
@@ -62,30 +63,12 @@ pub fn make_logs_memory_exporter_class() -> ClassEntity<()> {
                     }
                 }
                 // Timestamp
-                let timestamp = log
-                    .record
-                    .timestamp()
-                    .and_then(|ts| ts.duration_since(std::time::UNIX_EPOCH).ok())
-                    .and_then(|d| {
-                        let secs = d.as_secs() as i64;
-                        let nsecs = d.subsec_nanos();
-                        DateTime::<Utc>::from_timestamp(secs, nsecs).map(|dt| dt.to_rfc3339())
-                    });
-                if let Some(ts) = timestamp {
+                if let Some(ts) = log.record.timestamp().and_then(rfc3339) {
                     arr.insert("timestamp", ts);
                 }
 
                 // Observed timestamp
-                let observed_timestamp = log
-                    .record
-                    .observed_timestamp()
-                    .and_then(|ts| ts.duration_since(std::time::UNIX_EPOCH).ok())
-                    .and_then(|d| {
-                        let secs = d.as_secs() as i64;
-                        let nsecs = d.subsec_nanos();
-                        DateTime::<Utc>::from_timestamp(secs, nsecs).map(|dt| dt.to_rfc3339())
-                    });
-                if let Some(ts) = observed_timestamp {
+                if let Some(ts) = log.record.observed_timestamp().and_then(rfc3339) {
                     arr.insert("observed_timestamp", ts);
                 }
                 // Attributes
@@ -130,4 +113,36 @@ pub fn make_logs_memory_exporter_class() -> ClassEntity<()> {
         .return_type(ReturnType::new(ReturnTypeHint::Void));
 
     class
+}
+
+fn rfc3339(time: SystemTime) -> Option<String> {
+    let ts = Timestamp::try_from(time).ok()?;
+    Some(ts.display_with_offset(Offset::UTC).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn rfc3339_keeps_nanoseconds() {
+        let time = UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
+        assert_eq!(
+            rfc3339(time).as_deref(),
+            Some("2023-11-14T22:13:20.123456789+00:00")
+        );
+    }
+
+    #[test]
+    fn rfc3339_omits_a_zero_fraction() {
+        let time = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        assert_eq!(rfc3339(time).as_deref(), Some("2023-11-14T22:13:20+00:00"));
+    }
+
+    #[test]
+    fn rfc3339_formats_a_time_before_the_epoch() {
+        let time = UNIX_EPOCH - Duration::from_secs(1);
+        assert_eq!(rfc3339(time).as_deref(), Some("1969-12-31T23:59:59+00:00"));
+    }
 }
